@@ -10,7 +10,9 @@ namespace Tests\Integration\Behaviour\Features\Context\Domain\Product\Combinatio
 
 use Behat\Gherkin\Node\TableNode;
 use PHPUnit\Framework\Assert;
+use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Command\AddAttributeToProductCombinationsCommand;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Command\GenerateProductCombinationsCommand;
+use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CannotAddAttributeToCombinationsException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CannotGenerateCombinationException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Exception\InvalidProductTypeException;
 use PrestaShop\PrestaShop\Core\Domain\Shop\ValueObject\ShopCollection;
@@ -77,6 +79,21 @@ class GenerateCombinationFeatureContext extends AbstractCombinationFeatureContex
             $table,
             ShopConstraint::allShops()
         );
+    }
+
+    /**
+     * @When I add attribute :attributeReference to existing combinations of product :productReference
+     */
+    public function addAttributeToExistingCombinations(string $attributeReference, string $productReference): void
+    {
+        try {
+            $this->getCommandBus()->handle(new AddAttributeToProductCombinationsCommand(
+                $this->getSharedStorage()->get($productReference),
+                $this->getSharedStorage()->get($attributeReference)
+            ));
+        } catch (InvalidProductTypeException|CannotAddAttributeToCombinationsException $e) {
+            $this->setLastException($e);
+        }
     }
 
     /**

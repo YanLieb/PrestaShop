@@ -168,6 +168,42 @@ class CombinationRepository extends AbstractMultiShopObjectModelRepository
     }
 
     /**
+     * Returns, for every combination of the product whatever its shops, the group id of each of its attributes.
+     *
+     * @return array<int, array<int, int>> [combinationId => [attributeId => attributeGroupId]]
+     */
+    public function getAttributeGroupIdsByCombination(ProductId $productId): array
+    {
+        $results = $this->connection->createQueryBuilder()
+            ->select('pa.id_product_attribute', 'a.id_attribute', 'a.id_attribute_group')
+            ->from($this->dbPrefix . 'product_attribute', 'pa')
+            ->leftJoin(
+                'pa',
+                $this->dbPrefix . 'product_attribute_combination',
+                'pac',
+                'pac.id_product_attribute = pa.id_product_attribute'
+            )
+            ->leftJoin('pac', $this->dbPrefix . 'attribute', 'a', 'a.id_attribute = pac.id_attribute')
+            ->where('pa.id_product = :productId')
+            ->setParameter('productId', $productId->getValue())
+            ->orderBy('pa.id_product_attribute', 'ASC')
+            ->executeQuery()
+            ->fetchAllAssociative()
+        ;
+
+        $attributeGroupIdsByCombination = [];
+        foreach ($results as $result) {
+            $combinationId = (int) $result['id_product_attribute'];
+            $attributeGroupIdsByCombination[$combinationId] ??= [];
+            if (null !== $result['id_attribute']) {
+                $attributeGroupIdsByCombination[$combinationId][(int) $result['id_attribute']] = (int) $result['id_attribute_group'];
+            }
+        }
+
+        return $attributeGroupIdsByCombination;
+    }
+
+    /**
      * @param CombinationId $combinationId
      * @param int[] $attributeIds
      */

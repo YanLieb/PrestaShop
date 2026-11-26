@@ -8,6 +8,10 @@ services:
       - '@PrestaShop\PrestaShop\Adapter\Product\Combination\Create\CombinationCreator'
       - '@PrestaShop\PrestaShop\Adapter\Product\Update\ProductSupplierUpdater'
 
+  PrestaShop\PrestaShop\Adapter\Product\Combination\CommandHandler\AddAttributeToProductCombinationsHandler:
+    autowire: true
+    autoconfigure: true
+
   PrestaShop\PrestaShop\Adapter\Product\Combination\CommandHandler\UpdateCombinationHandler:
     autowire: true
     autoconfigure: true
@@ -54,6 +58,10 @@ services:
       - '@prestashop.core.hook.dispatcher'
 
   PrestaShop\PrestaShop\Adapter\Product\Combination\Create\CombinationCreator:
+    autowire: true
+    public: false
+
+  PrestaShop\PrestaShop\Adapter\Product\Combination\Update\CombinationAttributesUpdater:
     autowire: true
     public: false
 

@@ -13,6 +13,7 @@ use DateTime;
 use Language;
 use PHPUnit\Framework\Assert;
 use PrestaShop\Decimal\DecimalNumber;
+use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CannotAddAttributeToCombinationsException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CannotGenerateCombinationException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CombinationNotFoundException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\QueryResult\CombinationDetails;
@@ -162,6 +163,39 @@ class CombinationAssertionFeatureContext extends AbstractCombinationFeatureConte
         $this->assertLastErrorIs(
             ProductStockConstraintException::class,
             ProductStockConstraintException::FIXED_AND_DELTA_QUANTITY_PROVIDED
+        );
+    }
+
+    /**
+     * @Then I should get error that the attribute is not available in every shop of the existing combinations
+     */
+    public function assertAttributeMissingInCombinationShopsError(): void
+    {
+        $this->assertLastErrorIs(
+            CannotAddAttributeToCombinationsException::class,
+            CannotAddAttributeToCombinationsException::ATTRIBUTE_MISSING_IN_COMBINATION_SHOPS
+        );
+    }
+
+    /**
+     * @Then I should get error that the existing combinations would get the attributes of another combination
+     */
+    public function assertCombinationAlreadyExistsError(): void
+    {
+        $this->assertLastErrorIs(
+            CannotAddAttributeToCombinationsException::class,
+            CannotAddAttributeToCombinationsException::COMBINATION_ALREADY_EXISTS
+        );
+    }
+
+    /**
+     * @Then I should get error that the existing combinations do not all use the same attribute groups
+     */
+    public function assertCombinationsUseDifferentAttributeGroupsError(): void
+    {
+        $this->assertLastErrorIs(
+            CannotAddAttributeToCombinationsException::class,
+            CannotAddAttributeToCombinationsException::COMBINATIONS_USE_DIFFERENT_ATTRIBUTE_GROUPS
         );
     }
 
