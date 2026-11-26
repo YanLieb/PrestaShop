@@ -21,6 +21,41 @@
           @toggleAll="toggleAll"
           v-if="attributeGroups"
         />
+
+        <div
+          v-if="newAttributeGroups.length"
+          class="existing-combinations-attributes mt-3"
+        >
+          <p class="mb-2">
+            {{ $t('generator.existing-combinations.help') }}
+          </p>
+          <div
+            class="form-group"
+            v-for="attributeGroup in newAttributeGroups"
+            :key="attributeGroup.id"
+          >
+            <label :for="`existing_combinations_attribute_${attributeGroup.id}`">
+              {{ attributeGroup.name }}
+            </label>
+            <select
+              :id="`existing_combinations_attribute_${attributeGroup.id}`"
+              class="form-control"
+              :value="existingCombinationsAttributes[attributeGroup.id] ?? ''"
+              @change="assignExistingCombinationsAttribute(attributeGroup, $event)"
+            >
+              <option value="">
+                {{ $t('generator.existing-combinations.unchanged') }}
+              </option>
+              <option
+                v-for="attribute in attributeGroup.attributes"
+                :key="attribute.id"
+                :value="attribute.id"
+              >
+                {{ attribute.name }}
+              </option>
+            </select>
+          </div>
+        </div>
       </template>
 
       <template #footer-confirmation>
@@ -79,7 +114,7 @@
   import {generateCombinations} from '@pages/product/service/combination';
   import AttributesSelector from '@pages/product/combination/generator/AttributesSelector.vue';
   import isSelected from '@pages/product/combination/mixins/is-attribute-selected';
-  import {getAllAttributeGroups} from '@pages/product/service/attribute-group';
+  import {getAllAttributeGroups, getProductAttributeGroups} from '@pages/product/service/attribute-group';
   import Modal from '@PSVue/components/Modal.vue';
   import {defineComponent} from 'vue';
   import ProductEventMap from '@pages/product/product-event-map';
@@ -92,6 +127,9 @@
   interface CombinationGeneratorStates {
     attributeGroups: Array<AttributeGroup>,
     selectedAttributeGroups: Record<string, AttributeGroup>,
+    productAttributeGroups: Array<AttributeGroup>,
+    existingCombinationsAttributes: Record<string, number>,
+    autoSelectedAttributes: Array<{selectedAttribute: Attribute, attributeGroup: AttributeGroup}>,
     isModalShown: boolean,
     preLoading: boolean,
     loading: boolean,
@@ -105,6 +143,9 @@
       return {
         attributeGroups: [],
         selectedAttributeGroups: {},
+        productAttributeGroups: [],
+        existingCombinationsAttributes: {},
+        autoSelectedAttributes: [],
         isModalShown: false,
         preLoading: true,
         loading: false,
@@ -156,6 +197,23 @@
 
         return combinationsNumber;
       },
+      /**
+       * Selected groups the existing combinations do not use yet, they can be assigned one of the selected values
+       */
+      newAttributeGroups(): Array<AttributeGroup> {
+        const productAttributeGroupIds = this.productAttributeGroups.map(
+          (attributeGroup: AttributeGroup) => attributeGroup.id,
+        );
+
+        if (!productAttributeGroupIds.length) {
+          return [];
+        }
+
+        return Object.values(this.selectedAttributeGroups).filter(
+          (attributeGroup: AttributeGroup) => attributeGroup.attributes.length
+            && !productAttributeGroupIds.includes(attributeGroup.id),
+        );
+      },
     },
     mounted() {
       this.initAttributeGroups();
@@ -178,14 +236,26 @@
       /**
        * Show the modal, and execute PerfectScrollBar and Typehead
        */
-      showModal(): void {
+      async showModal(): Promise<void> {
         if (this.preLoading) {
           return;
         }
         document.querySelector('body')?.classList.add('overflow-hidden');
         this.hasGeneratedCombinations = false;
         this.selectedAttributeGroups = {};
+        this.existingCombinationsAttributes = {};
+        this.autoSelectedAttributes = [];
+        this.productAttributeGroups = [];
         this.isModalShown = true;
+        await this.loadProductAttributeGroups();
+      },
+      async loadProductAttributeGroups(): Promise<void> {
+        try {
+          // Combination attributes are not shop-scoped, so the groups of every shop are fetched
+          this.productAttributeGroups = await getProductAttributeGroups(this.productId, null);
+        } catch (error) {
+          window.$.growl.error({message: error});
+        }
       },
       /**
        * Handle modal closing
@@ -197,12 +267,68 @@
           this.eventEmitter.emit(CombinationEvents.refreshCombinationList);
         }
       },
+      assignExistingCombinationsAttribute(attributeGroup: AttributeGroup, event: Event): void {
+        const attributeId = Number((<HTMLSelectElement> event.target).value);
+
+        if (!attributeId) {
+          delete this.existingCombinationsAttributes[attributeGroup.id];
+
+          if (!Object.keys(this.existingCombinationsAttributes).length) {
+            this.unselectProductAttributes();
+          }
+
+          return;
+        }
+
+        this.existingCombinationsAttributes[attributeGroup.id] = attributeId;
+        this.selectProductAttributes();
+      },
+      /**
+       * Once the existing combinations get a new value, the values they already use must be part of the generation,
+       * otherwise the other new values would create combinations without them.
+       */
+      selectProductAttributes(): void {
+        this.productAttributeGroups.forEach((productAttributeGroup: AttributeGroup) => {
+          // The selection compares attribute objects, so the ones of the selector must be used
+          const attributeGroup = this.attributeGroups.find(
+            (group: AttributeGroup) => group.id === productAttributeGroup.id,
+          );
+
+          if (!attributeGroup) {
+            return;
+          }
+
+          productAttributeGroup.attributes.forEach((productAttribute: Attribute) => {
+            const selectedAttribute = attributeGroup.attributes.find(
+              (attribute: Attribute) => attribute.id === productAttribute.id,
+            );
+
+            if (
+              selectedAttribute
+              && !this.isSelected(selectedAttribute, attributeGroup, this.selectedAttributeGroups)
+            ) {
+              this.addSelected({selectedAttribute, attributeGroup});
+              this.autoSelectedAttributes.push({selectedAttribute, attributeGroup});
+            }
+          });
+        });
+      },
+      /**
+       * Back to "unchanged": the values selected by selectProductAttributes are removed,
+       * the ones picked by the user are kept
+       */
+      unselectProductAttributes(): void {
+        this.autoSelectedAttributes.forEach(({selectedAttribute, attributeGroup}) => {
+          this.removeSelected({selectedAttribute, selectedAttributeGroup: attributeGroup});
+        });
+        this.autoSelectedAttributes = [];
+      },
       /**
        * Used when the user clicks on the Generate button of the modal
        */
       async generateCombinations(): Promise<void> {
         this.loading = true;
-        const data: Record<string, any> = {attributes: {}};
+        const data: Record<string, any> = {attributes: {}, existing_combinations_attributes: {}};
 
         Object.keys(this.selectedAttributeGroups).forEach((attributeGroupId) => {
           data.attributes[attributeGroupId] = [];
@@ -213,17 +339,36 @@
           );
         });
 
+        this.newAttributeGroups.forEach((attributeGroup: AttributeGroup) => {
+          const attributeId = this.existingCombinationsAttributes[attributeGroup.id];
+
+          // The value may have been unselected after being picked
+          if (attributeGroup.attributes.some((attribute: Attribute) => attribute.id === attributeId)) {
+            data.existing_combinations_attributes[attributeGroup.id] = attributeId;
+          }
+        });
+
         try {
           const response = await generateCombinations(
             this.productId,
             this.applyToAllShops ? null : this.shopId,
             data,
           );
-          $.growl({
-            message: this.$t('generator.success', {
-              combinationsNb: response.combination_ids.length,
-            }),
-          });
+
+          if (response.combination_ids.length || !response.updated_combination_ids.length) {
+            $.growl({
+              message: this.$t('generator.success', {
+                combinationsNb: response.combination_ids.length,
+              }),
+            });
+          }
+          if (response.updated_combination_ids.length) {
+            $.growl({
+              message: this.$t('generator.existing-combinations.success', {
+                combinationsNb: response.updated_combination_ids.length,
+              }),
+            });
+          }
           this.selectedAttributeGroups = {};
           this.hasGeneratedCombinations = true;
           this.closeModal();
@@ -232,6 +377,20 @@
             $.growl.error({message: error.responseJSON.error});
           } else {
             $.growl.error({message: error});
+          }
+
+          // Some existing combinations may have been extended before the error, they are not rolled back
+          const updatedCombinationIds = error.responseJSON?.updated_combination_ids ?? [];
+
+          if (updatedCombinationIds.length) {
+            $.growl({
+              message: this.$t('generator.existing-combinations.success', {
+                combinationsNb: updatedCombinationIds.length,
+              }),
+            });
+            this.hasGeneratedCombinations = true;
+            this.eventEmitter.emit(CombinationEvents.refreshCombinationList);
+            await this.loadProductAttributeGroups();
           }
         }
 

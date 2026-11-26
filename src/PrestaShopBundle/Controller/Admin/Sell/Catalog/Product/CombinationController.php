@@ -13,10 +13,12 @@ use PrestaShop\PrestaShop\Core\Domain\AttributeGroup\Attribute\QueryResult\Attri
 use PrestaShop\PrestaShop\Core\Domain\AttributeGroup\Query\GetAttributeGroupList;
 use PrestaShop\PrestaShop\Core\Domain\AttributeGroup\QueryResult\AttributeGroup;
 use PrestaShop\PrestaShop\Core\Domain\Product\AttributeGroup\Query\GetProductAttributeGroups;
+use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Command\AddAttributeToProductCombinationsCommand;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Command\BulkDeleteCombinationCommand;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Command\DeleteCombinationCommand;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Command\GenerateProductCombinationsCommand;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\BulkCombinationException;
+use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CannotAddAttributeToCombinationsException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CannotGenerateCombinationException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CombinationException;
 use PrestaShop\PrestaShop\Core\Domain\Product\Combination\Exception\CombinationNotFoundException;
@@ -558,8 +560,19 @@ class CombinationController extends PrestaShopAdminController
         foreach ($requestAttributeGroups as $attributeGroupId => $requestAttributes) {
             $attributes[(int) $attributeGroupId] = array_map('intval', $requestAttributes);
         }
+        $existingCombinationsAttributeIds = array_map('intval', $request->request->all('existing_combinations_attributes'));
 
+        $updatedCombinationIds = [];
         try {
+            // Existing combinations are extended first, so the generation below skips them instead of creating them again
+            foreach ($existingCombinationsAttributeIds as $attributeId) {
+                /** @var CombinationId[] $combinationIds */
+                $combinationIds = $this->dispatchCommand(new AddAttributeToProductCombinationsCommand($productId, $attributeId));
+                foreach ($combinationIds as $combinationId) {
+                    $updatedCombinationIds[$combinationId->getValue()] = $combinationId->getValue();
+                }
+            }
+
             /** @var CombinationId[] $combinationsIds */
             $combinationsIds = $this->dispatchCommand(new GenerateProductCombinationsCommand(
                 $productId,
@@ -567,15 +580,18 @@ class CombinationController extends PrestaShopAdminController
                 $shopId ? ShopConstraint::shop($shopId) : ShopConstraint::allShops()
             ));
         } catch (Exception $e) {
+            // The combinations extended before the error stay extended, the list must show them
             return $this->json([
                 'error' => [
                     $this->getErrorMessageForException($e, $this->getErrorMessages()),
                 ],
+                'updated_combination_ids' => array_values($updatedCombinationIds),
             ], Response::HTTP_BAD_REQUEST);
         }
 
         return $this->json([
             'combination_ids' => array_map(function (CombinationId $combinationId) { return $combinationId->getValue(); }, $combinationsIds),
+            'updated_combination_ids' => array_values($updatedCombinationIds),
         ]);
     }
 
@@ -709,6 +725,23 @@ class CombinationController extends PrestaShopAdminController
             CannotGenerateCombinationException::class => [
                 CannotGenerateCombinationException::DIFFERENT_ATTRIBUTES_BETWEEN_SHOPS => $this->trans(
                     'To create combinations for all your stores, the selected attributes must be available on each of them.',
+                    [],
+                    'Admin.Notifications.Error'
+                ),
+            ],
+            CannotAddAttributeToCombinationsException::class => [
+                CannotAddAttributeToCombinationsException::ATTRIBUTE_MISSING_IN_COMBINATION_SHOPS => $this->trans(
+                    'To assign a value to the existing combinations, this value and its attribute must be available on every store of these combinations.',
+                    [],
+                    'Admin.Notifications.Error'
+                ),
+                CannotAddAttributeToCombinationsException::COMBINATION_ALREADY_EXISTS => $this->trans(
+                    'The existing combinations cannot receive this value: some of them would become identical to other combinations of this product.',
+                    [],
+                    'Admin.Notifications.Error'
+                ),
+                CannotAddAttributeToCombinationsException::COMBINATIONS_USE_DIFFERENT_ATTRIBUTE_GROUPS => $this->trans(
+                    'The existing combinations cannot receive this value: they do not all use the same attributes.',
                     [],
                     'Admin.Notifications.Error'
                 ),
